@@ -1,0 +1,277 @@
+name: Build DomQor Flutter iOS (IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      drive_id:
+        description: 'Google Drive File ID для fampilot_flutter_project.zip'
+        required: false
+        default: '1MixivL2OI3Vv3z74rMPzRauQ2IDhC2w2'
+
+jobs:
+  build-flutter-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Unpack Flutter ZIP if committed as archive
+        env:
+          DRIVE_ID: ${{ github.event.inputs.drive_id }}
+        run: |
+          if [ -n "$DRIVE_ID" ]; then
+            echo "Downloading fampilot_flutter_project.zip from Google Drive ($DRIVE_ID)..."
+            python3 - << 'PYEOF'
+          import os, re, urllib.request, http.cookiejar
+          fid = os.environ.get('DRIVE_ID', '').strip()
+          cj = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+          url = f'https://drive.google.com/uc?export=download&id={fid}'
+          data = opener.open(url).read()
+          if data[:2] != b'PK':
+            html = data.decode('utf-8', 'ignore')
+            m = re.search(r'confirm=([0-9A-Za-z_-]+)', html)
+            uuid_m = re.search(r'name="uuid"\s+value="([^"]+)"', html)
+            dl_url = f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm={m.group(1) if m else "t"}'
+            if uuid_m:
+              dl_url += f'&uuid={uuid_m.group(1)}'
+            data = opener.open(dl_url).read()
+          if data[:2] != b'PK':
+            raise SystemExit('Google Drive did not return a ZIP. Check link sharing permissions!')
+          with open('fampilot_flutter_project.zip', 'wb') as f:
+            f.write(data)
+          print(f'Downloaded {len(data)} bytes')
+          PYEOF
+            unzip -o fampilot_flutter_project.zip -d .
+          elif [ -f fampilot_flutter_project.zip ] && [ ! -f pubspec.yaml ]; then
+            unzip -o fampilot_flutter_project.zip -d .
+          fi
+
+      - name: Generate iOS Platform Scaffolding, AppIcon & DomQor Permissions
+        run: |
+          flutter create --org kz.family --project-name fampilot --platforms ios .
+          rm -f test/widget_test.dart
+          python3 - << 'PYEOF'
+          import json, re, subprocess
+          from pathlib import Path
+
+          pbx = Path('ios/Runner.xcodeproj/project.pbxproj')
+          if pbx.exists():
+            txt = pbx.read_text(encoding='utf-8')
+            txt = txt.replace('kz.family.fampilot', 'kz.family.nashbudget')
+            txt = re.sub(r'IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;', 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;', txt)
+            pbx.write_text(txt, encoding='utf-8')
+
+          podfile = Path('ios/Podfile')
+          if podfile.exists():
+            pt = podfile.read_text(encoding='utf-8')
+            pt = re.sub(r"#?\s*platform :ios,\s*'[^']+'", "platform :ios, '15.0'", pt)
+            podfile.write_text(pt, encoding='utf-8')
+
+          plist = Path('ios/Runner/Info.plist')
+          if plist.exists():
+            ptxt = plist.read_text(encoding='utf-8')
+            ptxt = re.sub(r'(<key>CFBundleDisplayName</key>\s*<string>)[^<]+(</string>)', r'\1DomQor\2', ptxt)
+            ptxt = re.sub(r'(<key>CFBundleName</key>\s*<string>)[^<]+(</string>)', r'\1DomQor\2', ptxt)
+            ios_perms = (
+              '\t<key>NSMicrophoneUsageDescription</key>\n'
+              '\t<string>DomQor использует микрофон для голосового помощника</string>\n'
+              '\t<key>NSSpeechRecognitionUsageDescription</key>\n'
+              '\t<string>DomQor распознаёт вашу русскую речь для управления бюджетом</string>\n'
+              '\t<key>NSCameraUsageDescription</key>\n'
+              '\t<string>DomQor использует камеру для сканирования фискальных чеков и QR-кодов</string>\n'
+              '\t<key>NSPhotoLibraryUsageDescription</key>\n'
+              '\t<string>DomQor использует галерею для загрузки фото чеков и скриншотов</string>\n'
+              '\t<key>NSPhotoLibraryAddUsageDescription</key>\n'
+              '\t<string>DomQor сохраняет изображения и отчёты по вашему запросу</string>\n'
+              '\t<key>NSFaceIDUsageDescription</key>\n'
+              '\t<string>DomQor использует Face ID для быстрой и безопасной разблокировки</string>\n'
+              '\t<key>ITSAppUsesNonExemptEncryption</key>\n'
+              '\t<false/>\n'
+            )
+            if 'NSMicrophoneUsageDescription' not in ptxt:
+              ptxt = ptxt.replace('</dict>\n</plist>', ios_perms + '</dict>\n</plist>')
+            plist.write_text(ptxt, encoding='utf-8')
+
+          icon_src = Path('assets/icons/icon-512.png')
+          icon_dir = Path('ios/Runner/Assets.xcassets/AppIcon.appiconset')
+          if icon_src.exists() and icon_dir.exists():
+            contents_path = icon_dir / 'Contents.json'
+            if contents_path.exists():
+              data = json.loads(contents_path.read_text(encoding='utf-8'))
+              for img in data.get('images', []):
+                fname = img.get('filename')
+                sz = img.get('size', '')
+                sc = img.get('scale', '1x')
+                if not fname or 'x' not in sz:
+                  continue
+                base = float(sz.split('x')[0])
+                mult = float(sc.replace('x', ''))
+                px = max(20, int(round(base * mult)))
+                out_file = icon_dir / fname
+                subprocess.run(
+                  ['sips', '-s', 'format', 'png', '-z', str(px), str(px), str(icon_src), '--out', str(out_file)],
+                  check=False,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                )
+          PYEOF
+
+      - name: Configure Standard White LaunchScreen with Centered Logo
+        run: |
+          LAUNCH_DIR="ios/Runner/Assets.xcassets/LaunchImage.imageset"
+          mkdir -p "$LAUNCH_DIR"
+          sips -z 120 120 assets/icons/icon-512.png --out "$LAUNCH_DIR/LaunchImage.png" >/dev/null
+          sips -z 240 240 assets/icons/icon-512.png --out "$LAUNCH_DIR/LaunchImage@2x.png" >/dev/null
+          sips -z 360 360 assets/icons/icon-512.png --out "$LAUNCH_DIR/LaunchImage@3x.png" >/dev/null
+          python3 - << 'PYEOF'
+          from pathlib import Path
+          import json
+          launch_dir = Path("ios/Runner/Assets.xcassets/LaunchImage.imageset")
+          (launch_dir / "Contents.json").write_text(json.dumps({
+            "images": [
+              {"filename": "LaunchImage.png", "idiom": "universal", "scale": "1x"},
+              {"filename": "LaunchImage@2x.png", "idiom": "universal", "scale": "2x"},
+              {"filename": "LaunchImage@3x.png", "idiom": "universal", "scale": "3x"},
+            ],
+            "info": {"author": "xcode", "version": 1},
+          }, indent=2), encoding="utf-8")
+          sb = '''<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+          <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="12121" systemVersion="16G29" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+              <dependencies>
+                  <deployment identifier="iOS"/>
+                  <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="12089"/>
+              </dependencies>
+              <scenes>
+                  <scene sceneID="EHf-IW-A2E">
+                      <objects>
+                          <viewController id="01J-lp-oVM" sceneMemberID="viewController">
+                              <layoutGuides>
+                                  <viewControllerLayoutGuide type="top" id="Ydg-fD-yQy"/>
+                                  <viewControllerLayoutGuide type="bottom" id="xbc-2k-c8Z"/>
+                              </layoutGuides>
+                              <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                                  <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
+                                  <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                                  <subviews>
+                                      <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="scaleAspectFit" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
+                                          <rect key="frame" x="127.5" y="273.5" width="120" height="120"/>
+                                          <constraints>
+                                              <constraint firstAttribute="width" constant="120" id="w1"/>
+                                              <constraint firstAttribute="height" constant="120" id="h1"/>
+                                          </constraints>
+                                      </imageView>
+                                  </subviews>
+                                  <color key="backgroundColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                                  <constraints>
+                                      <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="cx"/>
+                                      <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="cy"/>
+                                  </constraints>
+                              </view>
+                          </viewController>
+                          <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+                      </objects>
+                      <point key="canvasLocation" x="53" y="375"/>
+                  </scene>
+              </scenes>
+              <resources>
+                  <image name="LaunchImage" width="120" height="120"/>
+              </resources>
+          </document>
+          '''
+          Path("ios/Runner/Base.lproj/LaunchScreen.storyboard").write_text(sb, encoding="utf-8")
+          PYEOF
+
+      - name: Wire Native iOS Notifications (UNUserNotificationCenter + MethodChannel)
+        run: |
+          cat > ios/Runner/AppDelegate.swift << 'SWIFTEOF'
+          import Flutter
+          import UIKit
+          import UserNotifications
+
+          @main
+          @objc class AppDelegate: FlutterAppDelegate {
+            override func application(
+              _ application: UIApplication,
+              didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+            ) -> Bool {
+              GeneratedPluginRegistrant.register(with: self)
+              UNUserNotificationCenter.current().delegate = self
+
+              if let controller = window?.rootViewController as? FlutterViewController {
+                let channel = FlutterMethodChannel(
+                  name: "kz.family.nashbudget/system",
+                  binaryMessenger: controller.binaryMessenger
+                )
+                channel.setMethodCallHandler { call, result in
+                  switch call.method {
+                  case "requestAllPermissions":
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                      DispatchQueue.main.async { result(granted) }
+                    }
+                  case "showNotification":
+                    let args = call.arguments as? [String: Any]
+                    let title = (args?["title"] as? String) ?? "DomQor"
+                    let body = (args?["body"] as? String) ?? ""
+                    let content = UNMutableNotificationContent()
+                    content.title = title
+                    content.body = body
+                    content.sound = .default
+                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.2, repeats: false)
+                    let req = UNNotificationRequest(
+                      identifier: "fampilot_\(Int(Date().timeIntervalSince1970 * 1000))",
+                      content: content,
+                      trigger: trigger
+                    )
+                    UNUserNotificationCenter.current().add(req) { _ in
+                      DispatchQueue.main.async { result(true) }
+                    }
+                  case "consumeSharedReceipt":
+                    result(nil)
+                  default:
+                    result(FlutterMethodNotImplemented)
+                  }
+                }
+              }
+
+              return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+            }
+
+            override func userNotificationCenter(
+              _ center: UNUserNotificationCenter,
+              willPresent notification: UNNotification,
+              withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+            ) {
+              if #available(iOS 14.0, *) {
+                completionHandler([.banner, .list, .sound, .badge])
+              } else {
+                completionHandler([.alert, .sound, .badge])
+              }
+            }
+          }
+          SWIFTEOF
+
+      - name: Build Unsigned iOS IPA (Sideloadly / AltStore / SideStore)
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+          BUILD_NUM=$((310 + ${{ github.run_number }}))
+          echo "Building iOS IPA with build-number=$BUILD_NUM"
+          flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/debug-info --build-number=$BUILD_NUM
+          rm -rf Payload DomQor-iOS.ipa
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -qry DomQor-iOS.ipa Payload
+          ls -lh DomQor-iOS.ipa
+
+      - name: Upload DomQor iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DomQor-iOS-IPA
+          path: DomQor-iOS.ipa
+          
