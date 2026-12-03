@@ -8,19 +8,16 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
-
-      - name: Unpack Flutter ZIP if committed as archive
+      - name: Unpack Flutter ZIP
         run: |
           if [ -f fampilot_flutter_project.zip ] && [ ! -f pubspec.yaml ]; then
             unzip -o fampilot_flutter_project.zip -d .
           fi
-
-      - name: Generate iOS Platform Scaffolding, AppIcon & DomQor Permissions
+      - name: Generate iOS Platform, AppIcon & Permissions
         run: |
           flutter create --org kz.family --project-name fampilot --platforms ios .
           rm -f test/widget_test.dart
@@ -89,8 +86,7 @@ jobs:
                   stderr=subprocess.DEVNULL,
                 )
           PYEOF
-
-      - name: Configure Standard White LaunchScreen with Centered Logo
+      - name: Configure LaunchScreen
         run: |
           LAUNCH_DIR="ios/Runner/Assets.xcassets/LaunchImage.imageset"
           mkdir -p "$LAUNCH_DIR"
@@ -125,10 +121,9 @@ jobs:
                               </layoutGuides>
                               <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
                                   <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
-                                  <autoresizingMask key="autoresizingMask" widthSizable="YES"
-
- heightSizable="YES"/>
+                                  <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                   <subviews>
+
                                       <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="scaleAspectFit" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
                                           <rect key="frame" x="127.5" y="273.5" width="120" height="120"/>
                                           <constraints>
@@ -156,8 +151,7 @@ jobs:
           '''
           Path("ios/Runner/Base.lproj/LaunchScreen.storyboard").write_text(sb, encoding="utf-8")
           PYEOF
-
-      - name: Wire Native iOS Notifications (UNUserNotificationCenter + MethodChannel)
+      - name: Wire Native iOS Notifications
         run: |
           cat > ios/Runner/AppDelegate.swift << 'SWIFTEOF'
           import Flutter
@@ -225,21 +219,18 @@ jobs:
             }
           }
           SWIFTEOF
-
-      - name: Build Unsigned iOS IPA (Sideloadly / AltStore / SideStore)
+      - name: Build Unsigned iOS IPA
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
           BUILD_NUM=$((310 + ${{ github.run_number }}))
-          echo "Building iOS IPA with build-number=$BUILD_NUM"
           flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/debug-info --build-number=$BUILD_NUM
           rm -rf Payload DomQor-iOS.ipa
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
           zip -qry DomQor-iOS.ipa Payload
           ls -lh DomQor-iOS.ipa
-
       - name: Upload DomQor iOS IPA
         uses: actions/upload-artifact@v4
         with:
