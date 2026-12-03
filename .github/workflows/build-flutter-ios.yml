@@ -2,11 +2,6 @@ name: Build DomQor Flutter iOS (IPA)
 
 on:
   workflow_dispatch:
-    inputs:
-      drive_id:
-        description: 'Google Drive File ID для fampilot_flutter_project.zip'
-        required: false
-        default: '1MixivL2OI3Vv3z74rMPzRauQ2IDhC2w2'
 
 jobs:
   build-flutter-ios:
@@ -20,34 +15,8 @@ jobs:
           cache: true
 
       - name: Unpack Flutter ZIP if committed as archive
-        env:
-          DRIVE_ID: ${{ github.event.inputs.drive_id }}
         run: |
-          if [ -n "$DRIVE_ID" ]; then
-            echo "Downloading fampilot_flutter_project.zip from Google Drive ($DRIVE_ID)..."
-            python3 - << 'PYEOF'
-          import os, re, urllib.request, http.cookiejar
-          fid = os.environ.get('DRIVE_ID', '').strip()
-          cj = http.cookiejar.CookieJar()
-          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
-          url = f'https://drive.google.com/uc?export=download&id={fid}'
-          data = opener.open(url).read()
-          if data[:2] != b'PK':
-            html = data.decode('utf-8', 'ignore')
-            m = re.search(r'confirm=([0-9A-Za-z_-]+)', html)
-            uuid_m = re.search(r'name="uuid"\s+value="([^"]+)"', html)
-            dl_url = f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm={m.group(1) if m else "t"}'
-            if uuid_m:
-              dl_url += f'&uuid={uuid_m.group(1)}'
-            data = opener.open(dl_url).read()
-          if data[:2] != b'PK':
-            raise SystemExit('Google Drive did not return a ZIP. Check link sharing permissions!')
-          with open('fampilot_flutter_project.zip', 'wb') as f:
-            f.write(data)
-          print(f'Downloaded {len(data)} bytes')
-          PYEOF
-            unzip -o fampilot_flutter_project.zip -d .
-          elif [ -f fampilot_flutter_project.zip ] && [ ! -f pubspec.yaml ]; then
+          if [ -f fampilot_flutter_project.zip ] && [ ! -f pubspec.yaml ]; then
             unzip -o fampilot_flutter_project.zip -d .
           fi
 
@@ -274,4 +243,3 @@ jobs:
         with:
           name: DomQor-iOS-IPA
           path: DomQor-iOS.ipa
-          
