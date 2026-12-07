@@ -1,4 +1,4 @@
-name: Build DomQor APK, AAB and App Store IPA
+name: Build DomQor APK and AAB
 
 on:
   push:
@@ -93,13 +93,3 @@ jobs:
         with:
           name: DomQor-GooglePlay-AAB
           path: build/app/outputs/bundle/release/app-release.aab
-
-  build-app-store-ipa:
-    uses: ./.github/workflows/build-flutter-ios.yml
-    with:
-      allow_missing_signing: true
-    secrets:
-      IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
-      IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
-      IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
-      
